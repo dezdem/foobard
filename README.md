@@ -16,7 +16,8 @@ into commands for foo_mpris. foobard uses
 [sd-bus](https://www.freedesktop.org/software/systemd/man/latest/sd-bus.html)
 for the actual D-Bus interfacing.
 
-Communication is via Unix socket, and packets are encoded in UBJSON.
+Communication is via Unix socket, and packets are encoded in
+[UBJSON](https://ubjson.org/).
 
 *Note: Upstream Wine does not currently support Unix sockets. I have submitted
 [a merge request](https://gitlab.winehq.org/wine/wine/-/merge_requests/2786)
