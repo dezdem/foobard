@@ -1,4 +1,4 @@
-// Copyright (c) 2023 Ally Sommers
+// Copyright (c) 2025 Ally Sommers
 // This code is licensed under the BSD 3-Clause License. A copy of this license
 // is included in the repository.
 
@@ -332,7 +332,7 @@ bool ubjson_ctx_parse(struct ubjson_ctx *ctx)
         bool result = ubjson_ctx_parse_object(ctx, &ctx->root.collection.object);
         if (result)
         {
-            ctx->current = calloc(sizeof(*ctx->current), 1);
+            ctx->current = calloc(1, sizeof(*ctx->current));
             ctx->current->collection = ctx->root.collection;
             ctx->current->type = UBJSON_TYPE_OBJECT;
             ctx->current->is_from_parse = true;
@@ -348,7 +348,7 @@ bool ubjson_ctx_parse(struct ubjson_ctx *ctx)
         bool result = ubjson_ctx_parse_array(ctx, &ctx->root.collection.array);
         if (result)
         {
-            ctx->current = calloc(sizeof(*ctx->current), 1);
+            ctx->current = calloc(1, sizeof(*ctx->current));
             ctx->current->collection = ctx->root.collection;
             ctx->current->type = UBJSON_TYPE_ARRAY;
             ctx->current->is_from_parse = true;

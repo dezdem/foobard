@@ -1,4 +1,4 @@
-// Copyright (c) 2023 Ally Sommers
+// Copyright (c) 2025 Ally Sommers
 // This code is licensed under the BSD 3-Clause License. A copy of this license
 // is included in the repository.
 
@@ -38,7 +38,7 @@ bool ubjson_ctx_enter_collection(struct ubjson_ctx *ctx)
         return false;
 
     struct ubjson_collection_list *parent = ctx->current;
-    ctx->current = calloc(sizeof(*ctx->current), 1);
+    ctx->current = calloc(1, sizeof(*ctx->current));
     ctx->current->parent = parent;
 
     if (next.type == UBJSON_TYPE_OBJECT)
@@ -227,14 +227,14 @@ bool ubjson_ctx_add_string(struct ubjson_ctx *ctx, char const *value)
 
 bool ubjson_ctx_create_object(struct ubjson_ctx *ctx)
 {
-    ctx->current = calloc(sizeof(*ctx->current), 1);
+    ctx->current = calloc(1, sizeof(*ctx->current));
     ctx->current->type = UBJSON_TYPE_OBJECT;
     return true;
 }
 
 bool ubjson_ctx_create_array(struct ubjson_ctx *ctx)
 {
-    ctx->current = calloc(sizeof(*ctx->current), 1);
+    ctx->current = calloc(1, sizeof(*ctx->current));
     ctx->current->type = UBJSON_TYPE_ARRAY;
     return true;
 }
