@@ -1,11 +1,17 @@
 $(shell mkdir -p build)
 
 CC               ?= clang
-CFLAGS            = -std=c99 -O2 -Wall -Wextra -Wpedantic -Werror-implicit-function-declaration -Wno-unused-parameter -Wno-missing-field-initializers
-LDFLAGS 	      = -lsystemd
+CFLAGS            = -std=c99 -Wall -Wextra -Wpedantic -Werror-implicit-function-declaration -Wno-unused-parameter -Wno-missing-field-initializers
+LDFLAGS           = -lsystemd
 
 UBJSON_SRCFILES  := $(shell find ubjson/ -name '*.c')
 UBJSON_OBJFILES  := $(patsubst ubjson/%.c,build/%.o,$(UBJSON_SRCFILES))
+
+ifeq ($(DEBUG),1)
+	CFLAGS += -g
+else
+	CFLAGS += -O2
+endif
 
 all: ubjson
 	$(CC) foobard.c $(CFLAGS) $(LDFLAGS) -Lbuild/ -lubjson -o build/foobard
