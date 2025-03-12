@@ -1,10 +1,9 @@
-// Copyright (c) 2023 Ally Sommers
+// Copyright (c) 2025 Ally Sommers
 // This code is licensed under the BSD 3-Clause License. A copy of this license
 // is included in the repository.
 
 #include "ubjson/ubjson.h"
 
-#include <errno.h>
 #include <inttypes.h>
 #include <pthread.h>
 #include <signal.h>
@@ -516,6 +515,32 @@ int main(void)
 restart:
 	bus = NULL;
 
+	unlink(addr.sun_path);
+
+	sock = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)))
+	{
+		fprintf(stderr, "Failed to bind to '%s'\n", addr.sun_path);
+		return 1;
+	}
+
+	listen(sock, 1);
+	peer = accept(sock, (struct sockaddr *)&client, &(socklen_t) { sizeof(client) });
+
+	setsockopt(peer,
+	           SOL_SOCKET,
+	           SO_RCVTIMEO,
+	           &(struct timeval) { .tv_sec = 10, .tv_usec = 0 },
+	           sizeof(struct timeval));
+
+	char buf[19] = { 0 };
+	ret = recv(peer, buf, sizeof(buf), 0);
+	if (memcmp(buf, "{i\x07commandSi\x05hello}", ret))
+	{
+		printf("Received incorrect hello frame '%s', exiting...\n", buf);
+		return 1;
+	}
+
 	ret = sd_bus_open_user(&bus);
 	if (ret < 0)
 	{
@@ -551,28 +576,6 @@ restart:
 	if (ret < 0)
 	{
 		fprintf(stderr, "Failed to acquire service name: %s\n", strerror(-ret));
-		return 1;
-	}
-
-	unlink(addr.sun_path);
-
-	sock = socket(AF_UNIX, SOCK_STREAM, 0);
-	if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)))
-	{
-		fprintf(stderr, "Failed to bind to '%s'\n", addr.sun_path);
-		return 1;
-	}
-
-	listen(sock, 1);
-	peer = accept(sock, (struct sockaddr *)&client, &(socklen_t) { sizeof(client) });
-
-	setsockopt(peer, SOL_SOCKET, SO_RCVTIMEO, &(struct timeval) { 1, 0 }, sizeof(struct timeval));
-
-	char buf[19] = { 0 };
-	ret = recv(peer, buf, sizeof(buf), 0);
-	if (memcmp(buf, "{i\x07commandSi\x05hello}", ret))
-	{
-		printf("Received incorrect hello frame '%s', exiting...\n", buf);
 		return 1;
 	}
 
