@@ -1,49 +1,120 @@
 # foobard
 
-foobard is a program which, when combined with foo_mpris, adds
-[MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/) support to
-[foobar2000](https://www.foobar2000.org/) running under
-[Wine](https://www.winehq.org/).
+**foobard** is a Linux-side daemon which, when combined with `foo_mpris`, adds [MPRIS](https://specifications.freedesktop.org/mpris-spec/latest/) support to [foobar2000](https://www.foobar2000.org/) running under [Wine](https://www.winehq.org/).
 
-foo_mpris is a foobar2000 component written in C++ which responds to commands
-it receives with the current state of the player (including metadata,
-playing/paused/stopped, etc.) or by controlling the player (play/pause, seek,
-etc.); these are enabled via foobar2000's SDK.
+This repository is a fork of the original [foobard project](https://git.sr.ht/~dropbear/foobard), with additional improvements to the MPRIS bridge, metadata handling, album artwork, and volume control.
 
-foobard is a daemon written in C99 which runs on the Linux side and sits
-between foo_mpris and D-Bus, translating the commands it receives over D-Bus
-into commands for foo_mpris. foobard uses
-[sd-bus](https://www.freedesktop.org/software/systemd/man/latest/sd-bus.html)
-for the actual D-Bus interfacing.
+## How it works
 
-Communication is via Unix socket, and packets are encoded in
-[UBJSON](https://ubjson.org/).
+The project consists of two components:
 
-*Note: Upstream Wine does not currently support Unix sockets. I have submitted
-[a merge request](https://gitlab.winehq.org/wine/wine/-/merge_requests/2786)
-implementing support for them.*
+- **foo_mpris** — A foobar2000 component written in C++ which communicates with the player through its SDK. It exposes player state, metadata, playback controls, seeking, and volume information.
+- **foobard** — A Linux-side daemon written in C99 which communicates with `foo_mpris` and exposes its functionality over D-Bus using [sd-bus](https://www.freedesktop.org/software/systemd/man/latest/sd-bus.html).
+
+Communication between the two components is performed through Unix sockets, with packets encoded in [UBJSON](https://ubjson.org/).
+
+### Fork improvements
+
+This fork extends the original implementation with:
+
+- Album artwork retrieval and caching, exposed through MPRIS metadata.
+- Improved track identification and metadata handling.
+- Playback event notifications through a dedicated event socket.
+- MPRIS volume control, including volume change notifications.
+- Additional error handling and robustness improvements.
 
 ## Building
-To build foobard, you must have a C compiler, GNU make, and libsystemd installed.
-I'm pretty sure it's possible to have libsystemd on other init systems. Then run
-`make`, which will give you a binary at `build/foobard`.
 
-To build foo_mpris, you must be on Windows (probably; I haven't tried building
-under Wine) and have the LLVM toolchain and MinGW installed, and LLVM must be
-in your MinGW path. You must also have `make` installed. Change directories to
-`foo_mpris/`, then run `make`, which will give you a DLL at
-`./build/foo_mpris.dll`. Place this DLL at
-`%APPDATA%\foobar2000-v2\user-components-x64\foo_mpris\`. Optionally modify
-`foo_mpris/Makefile` and provide a path accurate to your system in the
-`install` recipe.
+### foobard
+
+Building the Linux daemon requires a C compiler, GNU Make, and `libsystemd`.
+
+Run:
+
+```bash
+make
+```
+
+The executable is generated at:
+
+```text
+build/foobard
+```
+
+### Build procedure acknowledgements
+
+The Linux-based Windows DLL build procedure is based on the work of **[winfr34k](https://gist.github.com/winfr34k/a0109ec25154a473908ef219976917bb)**.
+
+Their original guide demonstrated how to build `foo_mpris` for Windows x86 and x64 using a Debian container, Clang, and MSVC installed through `msvc-wine`.
+
+The procedure documented in this repository has been adapted and extended to support this fork, including a separate source checkout, reproducible build steps, and additional compatibility workarounds.
+
+### foo_mpris
+
+The Windows component can be built on Linux using Docker, MSVC headers and libraries, and Clang.
+
+A complete, tested build procedure is documented here:
+
+- [Building foo_mpris with Docker](docs/building.md)
+
+The resulting DLL is:
+
+```text
+foo_mpris/build/foo_mpris.dll
+```
+
+Install it into your foobar2000 component directory:
+
+```text
+%APPDATA%\foobar2000\user-components-x64\foo_mpris\
+```
+
+or, for a portable installation:
+
+```text
+foobar2000\profile\user-components-x64\foo_mpris\
+```
+
+## Running foobard
+
+The daemon can be launched manually:
+
+```bash
+./build/foobard
+```
+
+A systemd user service is also provided:
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/foobard.service ~/.config/systemd/user/
+
+systemctl --user daemon-reload
+systemctl --user enable --now foobard.service
+```
+
+See [systemd service documentation](docs/systemd.md) for configuration and management instructions.
+
+## Upstream
+
+The original project is maintained at:
+
+<https://git.sr.ht/~dropbear/foobard>
+
+This repository maintains additional modifications on top of the original project. Upstream changes may be incorporated periodically.
+
+## Acknowledgements
+
+This fork were developed with assistance from **[OpenAI ChatGPT](https://chatgpt.com/)**, including code implementation, debugging, code review, and technical documentation.
 
 ## License
-This code is licensed under the BSD 3-Clause License. A copy of this license is
-included in the repository. Please note that only the code under the following
-paths (`-maxdepth 1`) is under this license:
 
-* `.`
-* `foo_mpris/src/`
-* `ubjson/`
+This code is licensed under the BSD 3-Clause License. A copy of this license is included in the repository.
 
-The remaining code is the foobar2000 SDK and its dependencies.
+Please note that only the code under the following paths (`-maxdepth 1`) is under this license:
+
+- `.`
+- `foo_mpris/src/`
+- `ubjson/`
+
+The remaining code is the foobar2000 SDK and its dependencies, which retain their respective licenses.
