@@ -22,10 +22,12 @@
 void ubjson_ctx_init(struct ubjson_ctx *ctx, char const *buf, size_t size)
 {
     memset(ctx, 0, sizeof(*ctx));
-
     if (buf && size)
     {
         ctx->src_buf = malloc(size);
+        if (!ctx->src_buf)
+            return;
+
         memcpy(ctx->src_buf, buf, size);
         ctx->src_len = size;
     }

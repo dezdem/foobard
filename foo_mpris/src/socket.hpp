@@ -18,6 +18,7 @@
 class MPRIS: public play_callback {
     public:
     static SOCKET sock;
+    static SOCKET eventSock;
     static sockaddr_un sockAddress;
     static bool shouldExit;
 
@@ -26,7 +27,7 @@ class MPRIS: public play_callback {
 
     constexpr static int flags()
     {
-        return flag_on_playback_all;
+        return flag_on_playback_all | flag_on_volume_change;
     }
 
     void on_playback_new_track(metadb_handle_ptr p_track);

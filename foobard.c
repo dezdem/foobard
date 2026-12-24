@@ -13,9 +13,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <systemd/sd-bus.h>
 #include <unistd.h>
+#include <errno.h>
+#include <string.h>
+#include <math.h>
 
 #define ok(cond, str, ...)                                     \
 	do                                                         \
@@ -36,7 +40,7 @@
 		ubjson_ctx_free(&ctx);                                   \
 	} while (0)
 
-int peer;
+int peer = -1;
 
 int foobar2000_PROP_FALSE(sd_bus *bus,
                           const char *path,
@@ -212,9 +216,16 @@ int foobar2000_PlaybackStatus(sd_bus *bus,
 {
 	SEND_SIMPLE_PACKET("playbackstatus");
 
-	char buf[256] = { 0 };
-	size_t recv_size = recv(peer, buf, sizeof(buf), 0);
+char buf[256] = { 0 };
+ssize_t received = recv(peer, buf, sizeof(buf), 0);
 
+if (received <= 0) {
+    fprintf(stderr, "PlaybackStatus recv failed: %s\n",
+            received == 0 ? "peer disconnected" : strerror(errno));
+    return sd_bus_message_append_basic(reply, 's', "Stopped");
+}
+
+size_t recv_size = (size_t)received;
 	char *message = "Stopped";
 	char *key = NULL;
 	char *status = NULL;
@@ -260,10 +271,20 @@ int foobar2000_Metadata(sd_bus *bus,
                         void *userdata,
                         sd_bus_error *ret_error)
 {
-	SEND_SIMPLE_PACKET("metadata");
 
-	char buf[4096] = { 0 };
-	size_t recv_size = recv(peer, buf, sizeof(buf), 0);
+  SEND_SIMPLE_PACKET("metadata");
+
+  char buf[4096] = { 0 };
+  ssize_t received = recv(peer, buf, sizeof(buf), 0);
+
+  if (received <= 0)
+  {
+      fprintf(stderr, "Metadata recv failed: %s\n",
+              received == 0 ? "peer disconnected" : strerror(errno));
+      return -EIO;
+  }
+
+  size_t recv_size = (size_t)received;
 
 	char *key = NULL;
 
@@ -285,23 +306,35 @@ int foobar2000_Metadata(sd_bus *bus,
 		goto cleanup;
 
 #define KEY_CHECK(str)                                                       \
-	do                                                                       \
-	{                                                                        \
-		if (strcmp(key, str))                                                \
-		{                                                                    \
-			printf("%s != %s\n", key, str);                                  \
-			free(key);                                                       \
-			sd_bus_message_open_container(reply, 'a', "{sv}");               \
-			sd_bus_message_append(reply, "{sv}", "mpris:trackid", "o", "/"); \
-			sd_bus_message_close_container(reply);                           \
-			goto cleanup;                                                    \
-		}                                                                    \
-		free(key);                                                           \
-	} while (0);
+  do                                                                       \
+  {                                                                        \
+      if (!key || strcmp(key, str))                                        \
+      {                                                                    \
+          fprintf(stderr, "Metadata: expected key '%s', got '%s'\n",       \
+                  str, key ? key : "(null)");                              \
+          free(key);                                                       \
+          key = NULL;                                                      \
+          goto cleanup;                                                    \
+      }                                                                    \
+      free(key);                                                           \
+      key = NULL;                                                          \
+  } while (0)
 
-	ubjson_ctx_read_kv_pair(&ctx, &key, &id, UBJSON_TYPE_STRING);
-	KEY_CHECK("id");
-	ubjson_ctx_next_value(&ctx);
+  if (!ubjson_ctx_read_kv_pair(&ctx, &key, &id, UBJSON_TYPE_STRING))
+      goto cleanup;
+
+  KEY_CHECK("id");
+  ubjson_ctx_next_value(&ctx);
+
+  /* foobar2000 can return only {"id": "/"} when no track is active. */
+  /* No active track: return metadata containing only the root track ID. */
+  if (!id || strcmp(id, "/") == 0)
+  {
+      sd_bus_message_open_container(reply, 'a', "{sv}");
+      sd_bus_message_append(reply, "{sv}", "mpris:trackid", "o", "/");
+      sd_bus_message_close_container(reply);
+      goto cleanup;
+  }
 
 	ubjson_ctx_read_kv_pair(&ctx, &key, &length, UBJSON_TYPE_INT64);
 	KEY_CHECK("length");
@@ -384,7 +417,77 @@ int foobar2000_Volume(sd_bus *bus,
                       void *userdata,
                       sd_bus_error *ret_error)
 {
-	return sd_bus_message_append_basic(reply, 'd', &(double) { 1.0 });
+    SEND_SIMPLE_PACKET("volume");
+
+    char buf[256] = { 0 };
+    ssize_t received = recv(peer, buf, sizeof(buf), 0);
+    if (received <= 0) {
+        fprintf(stderr, "Volume recv failed: %s\n",
+                received == 0 ? "peer disconnected" : strerror(errno));
+        return sd_bus_message_append_basic(reply, 'd', &(double) { 0.0 });
+    }
+
+    struct ubjson_ctx ctx;
+    ubjson_ctx_init(&ctx, buf, (size_t) received);
+    int64_t volume_db_milli = -100000;
+    char *key = NULL;
+    if (!ubjson_ctx_parse(&ctx))
+        goto volume_cleanup;
+
+    ubjson_ctx_read_kv_pair(&ctx, &key, &volume_db_milli, UBJSON_TYPE_INT64);
+    if (!key || strcmp(key, "volume_db_milli"))
+        volume_db_milli = -100000;
+
+volume_cleanup:
+    free(key);
+    ubjson_ctx_free(&ctx);
+
+    // foobar2000 exposes volume in dB (0 dB is full volume); MPRIS uses a
+    // linear gain. A -100 dB floor represents silence/mute as zero.
+    double db = (double) volume_db_milli / 1000.0;
+    double volume = db <= -100.0 ? 0.0 : pow(10.0, db / 20.0);
+    if (!isfinite(volume) || volume < 0.0) volume = 0.0;
+    if (volume > 1.0) volume = 1.0;
+    return sd_bus_message_append_basic(reply, 'd', &volume);
+}
+
+int foobar2000_SetVolume(sd_bus *bus,
+                         const char *path,
+                         const char *interface,
+                         const char *property,
+                         sd_bus_message *value,
+                         void *userdata,
+                         sd_bus_error *ret_error)
+{
+    double volume = 0.0;
+    int r = sd_bus_message_read(value, "d", &volume);
+    if (r < 0)
+        return r;
+    if (!isfinite(volume))
+        return -EINVAL;
+
+    if (volume < 0.0) volume = 0.0;
+    if (volume > 1.0) volume = 1.0;
+
+    // Convert MPRIS linear gain to foobar2000 dB. foobar2000's volume API
+    // uses 0 dB for full volume; use -100 dB for MPRIS volume zero.
+    double db = volume <= 0.00001 ? -100.0 : 20.0 * log10(volume);
+    int64_t volume_db_milli = (int64_t) llround(db * 1000.0);
+
+    struct ubjson_ctx ctx;
+    ubjson_ctx_init(&ctx, NULL, 0);
+    ubjson_ctx_create_object(&ctx);
+    ubjson_ctx_add_kv_pair_string(&ctx, "command", "setvolume");
+    ubjson_ctx_add_kv_pair_int64(&ctx, "volume_db_milli", volume_db_milli);
+    ubjson_ctx_render_creation(&ctx);
+    const size_t packet_size = ctx.render_index;
+    ssize_t sent = send(peer, ctx.render_buf, packet_size, 0);
+    ubjson_ctx_free(&ctx);
+    if (sent < 0)
+        return -errno;
+    if ((size_t) sent != packet_size)
+        return -EIO;
+    return 1;
 }
 
 int foobar2000_Position(sd_bus *bus,
@@ -473,7 +576,7 @@ static const sd_bus_vtable foobar2000_player_vtable[] = {
     SD_BUS_PROPERTY("PlaybackStatus",   "s",        foobar2000_PlaybackStatus,  0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
     SD_BUS_PROPERTY("Rate",             "d",        foobar2000_Rate,            0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
     SD_BUS_PROPERTY("Metadata",         "a{sv}",    foobar2000_Metadata,        0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
-    SD_BUS_PROPERTY("Volume",           "d",        foobar2000_Volume,          0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
+    SD_BUS_WRITABLE_PROPERTY("Volume",  "d",        foobar2000_Volume, foobar2000_SetVolume, 0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
     SD_BUS_PROPERTY("Position",         "x",        foobar2000_Position,        0, 0),
     SD_BUS_PROPERTY("MinimumRate",      "d",        foobar2000_MinimumRate,     0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
     SD_BUS_PROPERTY("MaximumRate",      "d",        foobar2000_MaximumRate,     0, SD_BUS_VTABLE_PROPERTY_EMITS_CHANGE),
@@ -505,17 +608,44 @@ void *sd_bus_loop(void *vp_bus)
 
 int main(void)
 {
-	int sock;
-	struct sockaddr_un addr = { AF_UNIX, "/tmp/foo_mpris.sock" }, client;
+	int sock = -1;
+	int event_listener = -1;
+	int event_peer = -1;
+	struct sockaddr_un addr = { AF_UNIX, "/tmp/foo_mpris.sock" };
+	struct sockaddr_un event_addr = { AF_UNIX, "/tmp/foo_mpris_events.sock" };
+	struct sockaddr_un client;
 	struct sd_bus *bus;
 	int ret;
 
 	sigaction(SIGPIPE, &(struct sigaction) { { SIG_IGN } }, NULL);
 
+	// Shared artwork cache used by the Wine component and exposed via file:// URLs.
+	if (mkdir("/tmp/foo_mpris", 0700) < 0 && errno != EEXIST)
+	{
+		fprintf(stderr, "Failed to create artwork cache directory: %s\n", strerror(errno));
+		return 1;
+	}
+
 restart:
 	bus = NULL;
+	if (event_peer >= 0) close(event_peer);
+	if (event_listener >= 0) close(event_listener);
+	if (peer >= 0) close(peer);
+	if (sock >= 0) close(sock);
+	event_peer = event_listener = peer = sock = -1;
 
 	unlink(addr.sun_path);
+	unlink(event_addr.sun_path);
+
+	event_listener = socket(AF_UNIX, SOCK_STREAM, 0);
+	if (event_listener < 0 ||
+	    bind(event_listener, (struct sockaddr *)&event_addr, sizeof(event_addr)) ||
+	    listen(event_listener, 1))
+	{
+		fprintf(stderr, "Failed to create event socket '%s': %s\n",
+		        event_addr.sun_path, strerror(errno));
+		return 1;
+	}
 
 	sock = socket(AF_UNIX, SOCK_STREAM, 0);
 	if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)))
@@ -535,10 +665,18 @@ restart:
 
 	char buf[19] = { 0 };
 	ret = recv(peer, buf, sizeof(buf), 0);
-	if (memcmp(buf, "{i\x07commandSi\x05hello}", ret))
+	if (ret <= 0 || memcmp(buf, "{i\x07commandSi\x05hello}", ret))
 	{
 		printf("Received incorrect hello frame '%s', exiting...\n", buf);
-		return 1;
+		goto restart;
+	}
+
+	event_peer = accept(event_listener, (struct sockaddr *)&client,
+	                    &(socklen_t) { sizeof(client) });
+	if (event_peer < 0)
+	{
+		fprintf(stderr, "Failed to accept event socket: %s\n", strerror(errno));
+		goto restart;
 	}
 
 	ret = sd_bus_open_user(&bus);
@@ -596,12 +734,53 @@ restart:
 			goto restart;
 		}
 
+		// Drain playback events from the dedicated event socket.
+		bool metadata_changed = false;
+		bool status_changed = false;
+		bool volume_changed = false;
+		for (;;)
+		{
+			unsigned char event;
+			ssize_t event_ret = recv(event_peer, &event, 1, MSG_DONTWAIT);
+			if (event_ret == 1)
+			{
+				if (event & 0x01) metadata_changed = true;
+				if (event & 0x02) status_changed = true;
+				if (event & 0x04) volume_changed = true;
+				continue;
+			}
+			if (event_ret == 0)
+			{
+				sd_bus_flush_close_unref(bus);
+				goto restart;
+			}
+			if (errno == EAGAIN || errno == EWOULDBLOCK)
+				break;
+			sd_bus_flush_close_unref(bus);
+			goto restart;
+		}
+
+		if (metadata_changed)
+			sd_bus_emit_properties_changed(bus,
+			                               "/org/mpris/MediaPlayer2",
+			                               "org.mpris.MediaPlayer2.Player",
+			                               "Metadata", NULL);
+		if (status_changed)
+			sd_bus_emit_properties_changed(bus,
+			                               "/org/mpris/MediaPlayer2",
+			                               "org.mpris.MediaPlayer2.Player",
+			                               "PlaybackStatus", NULL);
+		if (volume_changed)
+			sd_bus_emit_properties_changed(bus,
+			                               "/org/mpris/MediaPlayer2",
+			                               "org.mpris.MediaPlayer2.Player",
+			                               "Volume", NULL);
+
 		ret = sd_bus_process(bus, NULL);
 		while (ret > 0)
 			ret = sd_bus_process(bus, NULL);
 
-		ret = sd_bus_wait(bus, 1000000); // 1-second wait
+		ret = sd_bus_wait(bus, 50000); // 50 ms
 	}
-
 	sd_bus_flush_close_unref(bus);
 }
